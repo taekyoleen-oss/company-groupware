@@ -36,3 +36,50 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json(data)
 }
+
+// 회원 삭제 — 앱관리자 전용. 실수 방지를 위해 요청자 본인의 비밀번호를 다시 확인한다.
+// auth.users 삭제 → cg_profiles 및 본인 소유 데이터(일정/공지/TO-DO/출근/휴가신청 등)는 FK CASCADE 로 함께 삭제된다.
+export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user || !user.email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const { data: me } = await supabase.from('cg_profiles').select('role, is_super_admin').eq('id', user.id).single()
+  if (!isSuperAdmin(me)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+
+  if (id === user.id) {
+    return NextResponse.json({ error: '본인 계정은 삭제할 수 없습니다.' }, { status: 400 })
+  }
+
+  const body = await request.json().catch(() => ({})) as { password?: unknown }
+  if (typeof body.password !== 'string' || !body.password) {
+    return NextResponse.json({ error: '비밀번호를 입력해주세요.' }, { status: 400 })
+  }
+
+  // 비밀번호 재확인. signInWithPassword 는 해당 클라이언트에 사용자 세션을 심으므로
+  // 삭제에 쓰는 service_role 클라이언트와 분리한다.
+  const { error: signInError } = await createAdminClient().auth.signInWithPassword({
+    email: user.email,
+    password: body.password,
+  })
+  if (signInError) {
+    return NextResponse.json({ error: '비밀번호가 올바르지 않습니다.' }, { status: 403 })
+  }
+
+  const admin = createAdminClient()
+  const { data: target } = await admin.from('cg_profiles').select('id, full_name, is_hidden').eq('id', id).single()
+  // 개발자 전용 숨김 계정(is_hidden)은 회원 명단에 없으므로 삭제 대상에서도 제외
+  if (!target || (target as any).is_hidden) {
+    return NextResponse.json({ error: '사용자를 찾을 수 없습니다.' }, { status: 404 })
+  }
+
+  const { error } = await admin.auth.admin.deleteUser(id)
+  if (error) {
+    // 휴가 취소 결재·인사기록 수정·PC 승인 등 다른 기록이 이 회원을 참조(FK, CASCADE 아님)하면 삭제가 거부된다.
+    return NextResponse.json(
+      { error: '이 회원과 연결된 결재·관리 기록이 있어 삭제할 수 없습니다. 비활성 처리를 이용해 주세요.', detail: error.message },
+      { status: 409 },
+    )
+  }
+  return NextResponse.json({ success: true, user: { id: target.id, full_name: target.full_name } })
+}

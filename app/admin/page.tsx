@@ -272,6 +272,10 @@ function AdminPageInner() {
   // 비밀번호 초기화 — 대상 회원의 비밀번호를 'password' 로 일괄 변경
   const [pwResetConfirm, setPwResetConfirm] = useState<{ id: string; name: string } | null>(null)
   const [pwResetting, setPwResetting] = useState<string | null>(null)
+  // 회원 삭제 — 실수 방지를 위해 앱관리자 본인 비밀번호 재입력 필요
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleting, setDeleting] = useState(false)
   // 탭 컨트롤 — 승인 완료 후 휴가 탭으로 자동 이동시키기 위해 controlled 로 운용
   // URL ?tab=... 파라미터가 유효하면 그 값을 초기 탭으로 사용
   const initialTab = (() => {
@@ -631,6 +635,28 @@ function AdminPageInner() {
       showToast(`${name ? name + '님의 ' : ''}비밀번호가 'password' 로 초기화되었습니다.`, 'success')
     } else {
       showToast((data as any).error ?? '비밀번호 초기화에 실패했습니다.', 'error')
+    }
+  }
+
+  const closeDeleteDialog = () => { setDeleteTarget(null); setDeletePassword('') }
+
+  const deleteUser = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!deleteTarget || !deletePassword) return
+    setDeleting(true)
+    const res = await fetch(`/api/admin/users/${deleteTarget.id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: deletePassword }),
+    })
+    setDeleting(false)
+    const data = await res.json().catch(() => ({}))
+    if (res.ok) {
+      showToast(`${deleteTarget.name}님이 삭제되었습니다.`, 'success')
+      closeDeleteDialog()
+      fetchAll()
+    } else {
+      showToast((data as any).error ?? '삭제에 실패했습니다.', 'error')
     }
   }
 
@@ -1160,6 +1186,15 @@ function AdminPageInner() {
                     <Button size="sm" onClick={() => approveUser(user.id)}>
                       <Check className="h-4 w-4 mr-1" />승인
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 w-8 p-0 text-[#EF4444]"
+                      title="회원 삭제"
+                      onClick={() => setDeleteTarget({ id: user.id, name: user.full_name })}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -1240,6 +1275,15 @@ function AdminPageInner() {
                     onClick={() => saveUser(user.id)}
                   >
                     <Save className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 w-7 p-0 text-[#EF4444]"
+                    title="회원 삭제"
+                    onClick={() => setDeleteTarget({ id: user.id, name: user.full_name })}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               )
@@ -2545,6 +2589,46 @@ function AdminPageInner() {
               {pwResetting ? '변경 중...' : '초기화'}
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── 회원 삭제 확인 모달 (비밀번호 재입력) ────────────── */}
+      <Dialog open={!!deleteTarget} onOpenChange={open => { if (!open) closeDeleteDialog() }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-5 w-5 text-[#EF4444]" />
+              회원 삭제
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-[#374151] dark:text-[#D1D5DB] leading-relaxed">
+            <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">{deleteTarget?.name}</span>
+            님의 계정을 삭제하시겠습니까?
+          </p>
+          <p className="text-xs text-[#EF4444] leading-relaxed">
+            계정과 함께 이 회원이 작성한 일정·공지·TO-DO·메시지·출근·휴가 기록이 모두 삭제되며 되돌릴 수 없습니다.
+            기록을 남겨야 하는 퇴사자는 삭제 대신 <strong>비활성</strong> 처리해 주세요.
+          </p>
+          <form onSubmit={deleteUser} className="space-y-3">
+            <Input
+              type="password"
+              autoComplete="current-password"
+              value={deletePassword}
+              onChange={e => setDeletePassword(e.target.value)}
+              placeholder="확인을 위해 내 비밀번호 입력"
+              autoFocus
+            />
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="flex-1" onClick={closeDeleteDialog}>취소</Button>
+              <Button
+                type="submit"
+                className="flex-1 bg-[#EF4444] hover:bg-[#DC2626] text-white"
+                disabled={!deletePassword || deleting}
+              >
+                {deleting ? '삭제 중...' : '삭제'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
 
